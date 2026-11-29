@@ -82,7 +82,7 @@ export default async function MemeGeneratorPage({
 
       <SiteHeader showBack />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-8 md:py-10">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-28 pt-6 md:px-8 lg:py-10">
         <Breadcrumbs
           items={[
             { label: "Home", href: "/" },
@@ -93,9 +93,9 @@ export default async function MemeGeneratorPage({
           ]}
         />
 
-        <div className="mb-8">
+        <div className="mb-4 lg:mb-8">
           <h1 className="font-display text-3xl tracking-wide text-foreground md:text-4xl">{meme.name}</h1>
-          <p className="mt-2 max-w-2xl text-muted-foreground">
+          <p className="mt-2 line-clamp-2 max-w-2xl text-sm text-muted-foreground lg:line-clamp-none lg:text-base">
             {meme.seo?.description ?? `Customize and download your ${meme.name} meme.`}
           </p>
         </div>

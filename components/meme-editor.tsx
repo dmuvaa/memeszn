@@ -16,6 +16,9 @@ import {
   Upload,
   Loader2,
   Share2,
+  Send,
+  RotateCcw,
+  SlidersHorizontal,
   ImageOff,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -80,6 +83,7 @@ export function MemeEditor({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
+  const [typing, setTyping] = useState(false)
 
   const commitTexts = useCallback((next: TextItem[]) => {
     setTexts(next)
@@ -149,7 +153,8 @@ export function MemeEditor({
       const ih = image.naturalHeight || image.height
       let w = container.clientWidth
       let h = (w * ih) / iw
-      const maxH = window.innerHeight * 0.7
+      // On phones the canvas stays pinned above the caption list, so keep it short enough to leave room.
+      const maxH = window.innerHeight * (window.matchMedia("(max-width: 1023px)").matches ? 0.42 : 0.7)
       if (h > maxH) {
         h = maxH
         w = (h * iw) / ih
@@ -198,11 +203,13 @@ export function MemeEditor({
     }
   }, [image, displaySize, texts, selectedId])
 
-  const getCanvasCoords = (e: React.MouseEvent | React.TouchEvent) => {
+  type Point = { clientX: number; clientY: number }
+  const dragMovedRef = useRef(false)
+
+  const getCanvasCoords = (point: Point) => {
     const canvas = canvasRef.current
     if (!canvas || !displaySize) return { x: 0, y: 0 }
     const rect = canvas.getBoundingClientRect()
-    const point = "touches" in e ? e.touches[0] : e
     // Map from on-screen pixels to the editor's coordinate space, whatever CSS did to the canvas.
     return {
       x: ((point.clientX - rect.left) * displaySize.w) / rect.width,
@@ -210,36 +217,73 @@ export function MemeEditor({
     }
   }
 
-  const handlePointerDown = (e: React.MouseEvent | React.TouchEvent) => {
+  /** Returns true when the press landed on a caption (so touch scrolling should be blocked). */
+  const handlePointerDown = (point: Point) => {
     const canvas = canvasRef.current
     const ctx = canvas?.getContext("2d")
-    if (!ctx || !displaySize) return
-    const { x, y } = getCanvasCoords(e)
+    if (!ctx || !displaySize) return false
+    const { x, y } = getCanvasCoords(point)
     const hit = hitTestText(ctx, texts, displaySize.w, displaySize.h, x, y)
+    dragMovedRef.current = false
 
     if (hit) {
       setSelectedId(hit.id)
       setIsDragging(true)
       setDragOffset({ x: x - (hit.x / 100) * displaySize.w, y: y - (hit.y / 100) * displaySize.h })
-    } else {
-      setSelectedId(null)
+      return true
     }
+    setSelectedId(null)
+    return false
   }
 
-  const handlePointerMove = (e: React.MouseEvent | React.TouchEvent) => {
-    if (!isDragging || !selectedId || !displaySize) return
-    e.preventDefault()
-    const { x, y } = getCanvasCoords(e)
+  /** Returns true while a caption is being dragged. */
+  const handlePointerMove = (point: Point) => {
+    if (!isDragging || !selectedId || !displaySize) return false
+    dragMovedRef.current = true
+    const { x, y } = getCanvasCoords(point)
     const clamp = (v: number) => Math.min(100, Math.max(0, v))
     const newXPct = clamp(((x - dragOffset.x) / displaySize.w) * 100)
     const newYPct = clamp(((y - dragOffset.y) / displaySize.h) * 100)
     setTexts((prev) => prev.map((t) => (t.id === selectedId ? { ...t, x: newXPct, y: newYPct } : t)))
+    return true
   }
 
   const handlePointerUp = () => {
-    if (isDragging) commitCurrent()
+    if (isDragging) {
+      commitCurrent()
+      // A tap (no drag) on a caption jumps to its text box.
+      if (!dragMovedRef.current && selectedId) {
+        document.getElementById(`layer-${selectedId}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+      }
+    }
     setIsDragging(false)
   }
+
+  // Touch listeners are attached natively (non-passive) so a touch on a caption can block page
+  // scrolling, while a touch anywhere else on the image still scrolls the page normally.
+  const pointerHandlers = useRef({ down: handlePointerDown, move: handlePointerMove, up: handlePointerUp })
+  pointerHandlers.current = { down: handlePointerDown, move: handlePointerMove, up: handlePointerUp }
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length === 1 && pointerHandlers.current.down(e.touches[0])) e.preventDefault()
+    }
+    const onMove = (e: TouchEvent) => {
+      if (e.touches.length === 1 && pointerHandlers.current.move(e.touches[0])) e.preventDefault()
+    }
+    const onEnd = () => pointerHandlers.current.up()
+    canvas.addEventListener("touchstart", onStart, { passive: false })
+    canvas.addEventListener("touchmove", onMove, { passive: false })
+    canvas.addEventListener("touchend", onEnd)
+    canvas.addEventListener("touchcancel", onEnd)
+    return () => {
+      canvas.removeEventListener("touchstart", onStart)
+      canvas.removeEventListener("touchmove", onMove)
+      canvas.removeEventListener("touchend", onEnd)
+      canvas.removeEventListener("touchcancel", onEnd)
+    }
+  }, [])
 
   const shareUrl = () => {
     const encoded = encodeEditorState(textsRef.current)
@@ -258,6 +302,30 @@ export function MemeEditor({
     link.href = exportCanvas.toDataURL("image/png")
     link.click()
     toast.success("Meme downloaded")
+  }
+
+  /** Synchronous PNG export as a File, so navigator.share still runs inside the tap gesture. */
+  const exportFile = () => {
+    const dataUrl = renderMemeExport(image!, textsRef.current, { withWatermark: !IS_PREMIUM }).toDataURL("image/png")
+    const binary = atob(dataUrl.split(",")[1])
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return new File([bytes], `${template.id}.png`, { type: "image/png" })
+  }
+
+  /** Opens the phone's share sheet (WhatsApp, Instagram, Save Image…); falls back to Download. */
+  const handleNativeShare = async () => {
+    if (!image) return
+    const data = { files: [exportFile()], title: template.name }
+    if (typeof navigator.canShare === "function" && navigator.canShare(data)) {
+      try {
+        await navigator.share(data)
+      } catch (err) {
+        if ((err as DOMException)?.name !== "AbortError") toast.error("Couldn't open sharing — try Download instead")
+      }
+      return
+    }
+    handleDownload()
   }
 
   const handleCopyImage = async () => {
@@ -341,50 +409,39 @@ export function MemeEditor({
     if (initialSharedState) router.replace(`/memes/${template.id}`, { scroll: false })
   }
 
+  const toolButton =
+    "flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-40 lg:min-h-9 lg:min-w-0 lg:py-2"
+
   return (
-    <div className="flex flex-col gap-6 lg:flex-row lg:gap-8">
-      <div className="flex flex-1 flex-col">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-col gap-4 lg:flex-row lg:gap-8">
+      {/* On phones this column dissolves (display: contents) so the canvas can stay pinned while the caption list scrolls. */}
+      <div className="contents lg:flex lg:flex-1 lg:flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2 lg:mb-4">
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={undo}
-              disabled={!canUndo}
-              className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-40"
-              aria-label="Undo"
-            >
+            <button type="button" onClick={undo} disabled={!canUndo} className={cn(toolButton, "bg-muted/50")} aria-label="Undo">
               <Undo2 className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={redo}
-              disabled={!canRedo}
-              className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-40"
-              aria-label="Redo"
-            >
+            <button type="button" onClick={redo} disabled={!canRedo} className={cn(toolButton, "bg-muted/50")} aria-label="Redo">
               <Redo2 className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={resetTemplate}
-              className="rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted"
-            >
-              Reset
+            <button type="button" onClick={resetTemplate} className={toolButton} aria-label="Reset captions">
+              <RotateCcw className="h-4 w-4 sm:hidden" aria-hidden />
+              <span className="hidden sm:inline">Reset</span>
             </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted"
-            >
+            <button type="button" onClick={() => fileInputRef.current?.click()} className={toolButton} aria-label="Upload your own image">
               <Upload className="h-4 w-4" />
-              Upload
+              <span className="hidden sm:inline">Upload</span>
+            </button>
+            <button type="button" onClick={handleCopyLink} className={toolButton} aria-label="Copy link">
+              <Link2 className="h-4 w-4" />
+              <span className="hidden sm:inline">Copy link</span>
+            </button>
+            <button type="button" onClick={handleCopyImage} disabled={!image} className={toolButton} aria-label="Copy image">
+              <Copy className="h-4 w-4" />
+              <span className="hidden sm:inline">Copy image</span>
             </button>
             {customImageUrl && (
-              <button
-                type="button"
-                onClick={removeCustomImage}
-                className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted"
-              >
+              <button type="button" onClick={removeCustomImage} className={toolButton}>
                 <ImageOff className="h-4 w-4" />
                 Use template image
               </button>
@@ -392,29 +449,9 @@ export function MemeEditor({
             <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted"
-            >
-              <Link2 className="h-4 w-4" />
-              Copy link
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyImage}
-              disabled={!image}
-              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-40"
-            >
-              <Copy className="h-4 w-4" />
-              Copy image
-            </button>
-            <button
-              type="button"
-              onClick={handleShareTwitter}
-              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted"
-            >
+          {/* Desktop share/download; phones get the bottom bar instead. */}
+          <div className="hidden gap-2 lg:flex">
+            <button type="button" onClick={handleShareTwitter} className={toolButton}>
               <Share2 className="h-4 w-4" />
               Share
             </button>
@@ -422,12 +459,7 @@ export function MemeEditor({
               type="button"
               onClick={handleDownload}
               disabled={!image}
-              className={cn(
-                "flex items-center gap-2 rounded-lg px-5 py-2 text-sm font-semibold transition-all",
-                image
-                  ? "bg-accent text-accent-foreground hover:opacity-90"
-                  : "cursor-not-allowed bg-muted text-muted-foreground",
-              )}
+              className="flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-sm font-semibold text-accent-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Download className="h-4 w-4" />
               Download
@@ -437,7 +469,7 @@ export function MemeEditor({
 
         <div
           ref={containerRef}
-          className="relative flex min-h-[280px] items-center justify-center overflow-hidden rounded-2xl border border-border bg-muted/30 lg:min-h-[480px]"
+          className="relative z-20 flex min-h-[160px] items-center justify-center overflow-hidden rounded-2xl border border-border bg-muted max-lg:sticky max-lg:top-2 max-lg:shadow-md lg:min-h-[480px] lg:bg-muted/30"
         >
           {imageLoading && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted/50">
@@ -460,33 +492,36 @@ export function MemeEditor({
           )}
           <canvas
             ref={canvasRef}
-            onMouseDown={handlePointerDown}
-            onMouseMove={handlePointerMove}
+            onMouseDown={(e) => handlePointerDown(e)}
+            onMouseMove={(e) => {
+              if (handlePointerMove(e)) e.preventDefault()
+            }}
             onMouseUp={handlePointerUp}
             onMouseLeave={handlePointerUp}
-            onTouchStart={handlePointerDown}
-            onTouchMove={handlePointerMove}
-            onTouchEnd={handlePointerUp}
-            className={cn(
-              "block touch-none",
-              imageLoading || imageError ? "invisible" : "cursor-crosshair",
-            )}
+            className={cn("block", imageLoading || imageError ? "invisible" : "cursor-crosshair")}
             style={displaySize ? { width: displaySize.w, height: displaySize.h } : undefined}
             aria-label="Meme canvas — drag text to reposition"
           />
         </div>
 
         {image && !imageLoading && (
-          <p className="mt-3 flex items-center justify-center gap-2 text-xs uppercase tracking-wider text-muted-foreground">
-            <Move className="h-3 w-3" aria-hidden />
-            Drag text to move · ⌘Z to undo · Downloads include a small site credit in the corner
+          <p className="flex items-center justify-center gap-2 text-center text-xs uppercase tracking-wider text-muted-foreground lg:mt-3">
+            <Move className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="lg:hidden">Tap a caption to edit it · drag to move</span>
+            <span className="hidden lg:inline">
+              Drag text to move · ⌘Z to undo · Downloads include a small site credit in the corner
+            </span>
           </p>
         )}
       </div>
 
-      <aside className="w-full lg:w-96">
-        <div className="flex max-h-[min(70vh,640px)] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-          <div className="flex items-center justify-between border-b border-border bg-muted/30 px-4 py-3">
+      <aside
+        className="w-full lg:w-96"
+        onFocusCapture={(e) => isTextEntry(e.target) && setTyping(true)}
+        onBlurCapture={(e) => isTextEntry(e.target) && setTyping(false)}
+      >
+        <div className="flex flex-col rounded-2xl border border-border bg-card shadow-sm lg:max-h-[min(70vh,640px)] lg:overflow-hidden">
+          <div className="flex items-center justify-between border-b border-border bg-muted/30 px-4 py-2 lg:py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <Type className="h-4 w-4" aria-hidden />
               Text ({texts.length})
@@ -494,118 +529,161 @@ export function MemeEditor({
             <button
               type="button"
               onClick={addNewText}
-              className="flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground transition-opacity hover:opacity-90"
+              className="flex min-h-11 items-center gap-1 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-foreground transition-opacity hover:opacity-90 lg:min-h-0 lg:px-3 lg:py-1.5 lg:text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Add
+              <Plus className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
+              Add text
             </button>
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            {texts.map((textItem, index) => (
-              <div
-                key={textItem.id}
-                className={cn(
-                  "rounded-xl border p-4 transition-colors",
-                  selectedId === textItem.id ? "border-accent bg-accent/5" : "border-border bg-muted/20",
-                )}
-                onClick={() => setSelectedId(textItem.id)}
-                onKeyDown={(e) => e.key === "Enter" && setSelectedId(textItem.id)}
-                role="button"
-                tabIndex={0}
-              >
-                <div className="mb-3 flex items-start justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Layer {index + 1}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      removeText(textItem.id)
-                    }}
-                    className="rounded p-1 text-destructive transition-colors hover:bg-destructive/10"
-                    aria-label={`Delete layer ${index + 1}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs text-muted-foreground">Caption</label>
+          <div className="flex-1 space-y-2 p-3 lg:space-y-3 lg:overflow-y-auto lg:p-4">
+            {texts.map((textItem, index) => {
+              const isSelected = selectedId === textItem.id
+              return (
+                <div
+                  key={textItem.id}
+                  id={`layer-${textItem.id}`}
+                  style={{ scrollMarginTop: displaySize ? displaySize.h + 24 : 0 }}
+                  className={cn(
+                    "rounded-xl border p-3 transition-colors lg:p-4",
+                    isSelected ? "border-accent bg-accent/5" : "border-border bg-muted/20",
+                  )}
+                  onClick={() => setSelectedId(textItem.id)}
+                >
+                  <div className="flex items-center gap-2">
+                    <label htmlFor={`caption-${textItem.id}`} className="sr-only">
+                      Text {index + 1}
+                    </label>
                     <input
+                      id={`caption-${textItem.id}`}
                       type="text"
                       value={textItem.text}
+                      placeholder={`Text ${index + 1}`}
                       onChange={(e) => updateText(textItem.id, { text: e.target.value })}
                       onFocus={() => setSelectedId(textItem.id)}
                       onBlur={commitCurrent}
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+                      enterKeyHint="done"
+                      className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2.5 text-base text-foreground focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 lg:py-2 lg:text-sm"
                       onClick={(e) => e.stopPropagation()}
                     />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSelectedId(isSelected ? null : textItem.id)
+                      }}
+                      className={cn(
+                        "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted lg:h-9 lg:w-9",
+                        isSelected ? "text-accent" : "text-muted-foreground",
+                      )}
+                      aria-label={`Style text ${index + 1}`}
+                      aria-expanded={isSelected}
+                    >
+                      <SlidersHorizontal className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        removeText(textItem.id)
+                      }}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-destructive transition-colors hover:bg-destructive/10 lg:h-9 lg:w-9"
+                      aria-label={`Delete text ${index + 1}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
 
-                  <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={textItem.uppercase !== false}
-                      onChange={(e) => updateTextCommit(textItem.id, { uppercase: e.target.checked })}
-                      className="rounded border-border accent-accent"
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                    ALL CAPS
-                  </label>
+                  {isSelected && (
+                    <div className="mt-3 space-y-3" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center gap-3">
+                        <label className="flex min-h-11 flex-1 cursor-pointer items-center gap-2 text-sm text-foreground lg:min-h-0">
+                          <input
+                            type="checkbox"
+                            checked={textItem.uppercase !== false}
+                            onChange={(e) => updateTextCommit(textItem.id, { uppercase: e.target.checked })}
+                            className="h-5 w-5 rounded border-border accent-accent lg:h-4 lg:w-4"
+                          />
+                          ALL CAPS
+                        </label>
+                        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                          Color
+                          <input
+                            type="color"
+                            value={textItem.color}
+                            onChange={(e) => updateText(textItem.id, { color: e.target.value })}
+                            onBlur={commitCurrent}
+                            className="h-10 w-14 cursor-pointer rounded-lg border border-border bg-background lg:h-8 lg:w-12"
+                          />
+                        </label>
+                      </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs text-muted-foreground">Size: {textItem.fontSize}</label>
-                      <input
-                        type="range"
-                        min="12"
-                        max="120"
-                        value={textItem.fontSize}
-                        onChange={(e) => updateText(textItem.id, { fontSize: Number(e.target.value) })}
-                        onPointerUp={commitCurrent}
-                        onKeyUp={commitCurrent}
-                        onBlur={commitCurrent}
-                        className="w-full accent-accent"
-                        onClick={(e) => e.stopPropagation()}
-                      />
+                      <div className="grid grid-cols-2 gap-4">
+                        <label className="block text-xs text-muted-foreground">
+                          Size: {textItem.fontSize}
+                          <input
+                            type="range"
+                            min="12"
+                            max="120"
+                            value={textItem.fontSize}
+                            onChange={(e) => updateText(textItem.id, { fontSize: Number(e.target.value) })}
+                            onPointerUp={commitCurrent}
+                            onKeyUp={commitCurrent}
+                            onBlur={commitCurrent}
+                            className="mt-1 h-8 w-full accent-accent lg:h-auto"
+                          />
+                        </label>
+                        <label className="block text-xs text-muted-foreground">
+                          Outline
+                          <input
+                            type="range"
+                            min="0"
+                            max="20"
+                            value={textItem.outlineWidth ?? Math.max(3, textItem.fontSize / 10)}
+                            onChange={(e) => updateText(textItem.id, { outlineWidth: Number(e.target.value) })}
+                            onPointerUp={commitCurrent}
+                            onKeyUp={commitCurrent}
+                            onBlur={commitCurrent}
+                            className="mt-1 h-8 w-full accent-accent lg:h-auto"
+                          />
+                        </label>
+                      </div>
                     </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-muted-foreground">Outline</label>
-                      <input
-                        type="range"
-                        min="0"
-                        max="20"
-                        value={textItem.outlineWidth ?? Math.max(3, textItem.fontSize / 10)}
-                        onChange={(e) => updateText(textItem.id, { outlineWidth: Number(e.target.value) })}
-                        onPointerUp={commitCurrent}
-                        onKeyUp={commitCurrent}
-                        onBlur={commitCurrent}
-                        className="w-full accent-accent"
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-muted-foreground">Fill color</label>
-                    <input
-                      type="color"
-                      value={textItem.color}
-                      onChange={(e) => updateText(textItem.id, { color: e.target.value })}
-                      onBlur={commitCurrent}
-                      className="h-9 w-full cursor-pointer rounded-lg border border-border bg-background"
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                  </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       </aside>
+
+      {/* Phone action bar. Hidden while typing so it doesn't sit on top of the keyboard. */}
+      <div
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-border bg-background/95 px-4 pt-3 backdrop-blur-md lg:hidden",
+          "pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+          typing && "hidden",
+        )}
+      >
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={!image}
+          className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-border text-sm font-semibold text-foreground disabled:opacity-50"
+        >
+          <Download className="h-4 w-4" />
+          Download
+        </button>
+        <button
+          type="button"
+          onClick={handleNativeShare}
+          disabled={!image}
+          className="flex min-h-12 flex-[2] items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-accent-foreground disabled:opacity-50"
+        >
+          <Send className="h-4 w-4" />
+          Share / Save
+        </button>
+      </div>
     </div>
   )
 }
