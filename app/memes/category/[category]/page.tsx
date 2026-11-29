@@ -3,21 +3,11 @@ import { notFound } from "next/navigation"
 import { SiteHeader } from "@/components/site-header"
 import { Breadcrumbs } from "@/components/breadcrumbs"
 import { MemeGrid } from "@/components/meme-grid"
-import { MEME_TEMPLATES, getMemesByCategory } from "@/lib/meme-data"
-import { SITE, absoluteUrl, categoryFromSlug } from "@/lib/site"
-
-const CATEGORY_INTROS: Record<string, string> = {
-  "Classic Memes":
-    "The formats that never die — Drake, Distracted Boyfriend, Expanding Brain, and the rest of the hall-of-fame. If it showed up on Twitter in 2016, it's probably here.",
-  "Anime Memes":
-    "Templates pulled from anime and manhwa — Solo Leveling, JoJo poses, and reaction frames built for weebs and normies alike.",
-}
+import { getAllCategories, getMemesByCategory } from "@/lib/meme-data"
+import { SITE, absoluteUrl, categoryFromSlug, categorySlug, getCategoryBySlug } from "@/lib/site"
 
 export function generateStaticParams() {
-  const categories = Array.from(new Set(MEME_TEMPLATES.map((m) => m.category).filter(Boolean)))
-  return categories.map((c) => ({
-    category: c!.toLowerCase().replace(/\s+/g, "-"),
-  }))
+  return getAllCategories().map((c) => ({ category: categorySlug(c) }))
 }
 
 export async function generateMetadata({
@@ -29,7 +19,7 @@ export async function generateMetadata({
   const categoryName = categoryFromSlug(category)
   const title = `${categoryName} — Meme Templates`
   const description =
-    CATEGORY_INTROS[categoryName] ??
+    getCategoryBySlug(category)?.intro ??
     `Browse ${categoryName} meme templates. Edit text and download for free on ${SITE.name}.`
 
   return {
@@ -51,7 +41,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ categ
 
   if (categoryMemes.length === 0) notFound()
 
-  const intro = CATEGORY_INTROS[categoryName]
+  const intro = getCategoryBySlug(category)?.intro
 
   return (
     <div className="flex min-h-screen flex-col bg-background">

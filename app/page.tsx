@@ -22,7 +22,7 @@ export default async function HomePage({
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-10 md:px-8 md:py-16">
         <section className="text-center">
-          <p className="mb-3 text-sm font-medium uppercase tracking-widest text-accent">100+ templates · Free to use</p>
+          <p className="mb-3 text-sm font-medium uppercase tracking-widest text-accent">{Math.floor(MEME_TEMPLATES.length / 50) * 50}+ templates · Free to use</p>
           <h1 className="font-display text-5xl leading-none tracking-wide text-foreground md:text-7xl">
             Memes, made fast
           </h1>

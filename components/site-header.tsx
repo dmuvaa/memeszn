@@ -1,5 +1,7 @@
 import Link from "next/link"
-import { SITE } from "@/lib/site"
+import { CATEGORIES, SITE } from "@/lib/site"
+
+const NAV_CATEGORIES = CATEGORIES.slice(0, 4)
 
 export function SiteHeader({ showBack = false }: { showBack?: boolean }) {
   return (
@@ -29,12 +31,15 @@ export function SiteHeader({ showBack = false }: { showBack?: boolean }) {
           <Link href="/memes" className="text-muted-foreground transition-colors hover:text-foreground">
             All templates
           </Link>
-          <Link href="/memes/category/classic-memes" className="text-muted-foreground transition-colors hover:text-foreground">
-            Classic
-          </Link>
-          <Link href="/memes/category/anime-memes" className="text-muted-foreground transition-colors hover:text-foreground">
-            Anime
-          </Link>
+          {NAV_CATEGORIES.map((c) => (
+            <Link
+              key={c.slug}
+              href={`/memes/category/${c.slug}`}
+              className="text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {c.short}
+            </Link>
+          ))}
         </nav>
       </div>
     </header>

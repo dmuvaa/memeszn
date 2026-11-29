@@ -3,8 +3,9 @@ import { Suspense } from "react"
 import { SiteHeader } from "@/components/site-header"
 import { MemeSearch } from "@/components/meme-search"
 import { MemeGrid } from "@/components/meme-grid"
-import { MEME_TEMPLATES, filterMemes } from "@/lib/meme-data"
-import { SITE, absoluteUrl } from "@/lib/site"
+import Link from "next/link"
+import { MEME_TEMPLATES, filterMemes, getAllCategories } from "@/lib/meme-data"
+import { SITE, absoluteUrl, categorySlug } from "@/lib/site"
 
 export const metadata: Metadata = {
   title: "All Meme Templates",
@@ -40,6 +41,18 @@ export default async function MemesIndexPage({
             <MemeSearch basePath="/memes" />
           </Suspense>
         </div>
+
+        <nav className="mt-6 flex flex-wrap gap-2" aria-label="Categories">
+          {getAllCategories().map((cat) => (
+            <Link
+              key={cat}
+              href={`/memes/category/${categorySlug(cat)}`}
+              className="rounded-full border border-border bg-muted/50 px-4 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:border-accent/30 hover:text-foreground"
+            >
+              {cat}
+            </Link>
+          ))}
+        </nav>
 
         <p className="mb-6 mt-6 text-sm text-muted-foreground">
           {q ? `${memes.length} results` : `${memes.length} templates`}

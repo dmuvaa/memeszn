@@ -1,5 +1,5 @@
 import memesData from "./data/memes.json"
-import { categorySlug } from "./site"
+import { CATEGORIES, categorySlug } from "./site"
 
 export interface TextItem {
   id: string
@@ -58,8 +58,10 @@ export function getMemesByCategory(categorySlugParam: string) {
   )
 }
 
-export function getAllCategories() {
-  return Array.from(new Set(MEME_TEMPLATES.map((m) => m.category).filter(Boolean))) as string[]
+/** Categories that have at least one template, in the order defined in CATEGORIES. */
+export function getAllCategories(): string[] {
+  const used = new Set(MEME_TEMPLATES.map((m) => m.category))
+  return CATEGORIES.map((c) => c.name).filter((name) => used.has(name))
 }
 
 export function getRelatedMemes(meme: MemeTemplate, limit = 4) {

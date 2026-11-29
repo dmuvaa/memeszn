@@ -1,6 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 
+// ⚠️ One-off generator from the original import. It OVERWRITES lib/data/memes.json and would
+// erase the hand-placed captions, categories and SEO text. Kept for reference only.
+if (!process.argv.includes("--i-know-this-overwrites-memes-json")) {
+  console.error("Refusing to run: this script overwrites lib/data/memes.json (see comment at top).")
+  process.exit(1)
+}
+
 const API_URL = 'https://api.imgflip.com/get_memes';
 const OUTPUT_FILE = path.join(process.cwd(), 'lib', 'data', 'memes.json');
 

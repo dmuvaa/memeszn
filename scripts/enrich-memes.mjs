@@ -2,6 +2,13 @@ import { readFileSync, writeFileSync } from "fs"
 import { fileURLToPath } from "url"
 import { dirname, join } from "path"
 
+// ⚠️ One-off generator from the original import. It OVERWRITES lib/data/memes.json and would
+// erase the hand-placed captions, categories and SEO text. Kept for reference only.
+if (!process.argv.includes("--i-know-this-overwrites-memes-json")) {
+  console.error("Refusing to run: this script overwrites lib/data/memes.json (see comment at top).")
+  process.exit(1)
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const path = join(__dirname, "../lib/data/memes.json")
 const memes = JSON.parse(readFileSync(path, "utf8"))
