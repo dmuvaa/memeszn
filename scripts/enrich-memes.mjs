@@ -124,7 +124,7 @@ function buildFaqs(meme) {
     },
     {
       q: "How do I remove the watermark?",
-      a: "Free downloads include a small captionclub.app credit in the bottom-right corner. Premium removes it — coming soon.",
+      a: "Free downloads include a small site credit in the bottom-right corner. Premium removes it — coming soon.",
     },
   ]
 }

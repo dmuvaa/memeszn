@@ -21,7 +21,7 @@ import {
 import { toast } from "sonner"
 import type { MemeTemplate, TextItem } from "@/lib/meme-data"
 import { DEFAULT_MEME_TEXT_STYLE, encodeEditorState, decodeEditorState } from "@/lib/meme-data"
-import { SITE, SITE_DOMAIN } from "@/lib/site"
+import { SITE } from "@/lib/site"
 import { drawMemeTexts, hitTestText, layoutText, renderMemeExport } from "@/lib/meme-canvas"
 import { cn } from "@/lib/utils"
 
@@ -479,7 +479,7 @@ export function MemeEditor({
         {image && !imageLoading && (
           <p className="mt-3 flex items-center justify-center gap-2 text-xs uppercase tracking-wider text-muted-foreground">
             <Move className="h-3 w-3" aria-hidden />
-            Drag text to move · ⌘Z to undo · Downloads include a small {SITE_DOMAIN} credit in the corner
+            Drag text to move · ⌘Z to undo · Downloads include a small site credit in the corner
           </p>
         )}
       </div>
